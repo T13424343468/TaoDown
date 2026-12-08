@@ -14,6 +14,26 @@ on:
           - full
           - human
           - bigfile
+      segment:
+        description: '分段跑（2026-12-08 老板令）：逐功能点单独跑某一关，不等整轮。gate*/l8 只跑对应关并复用最近一次构建的安装包（无则现场重build）；full/human/bigfile 语义同 scenario'
+        required: false
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - human
+          - bigfile
+          - gate1
+          - gate15
+          - gate2
+          - gate3
+          - gate35
+          - gate4
+          - gate5
+          - gate6
+          - gate7
+          - gate8
+          - l8
   schedule:
     - cron: '30 18 * * *'
 
@@ -25,10 +45,15 @@ jobs:
     # 手动派发可选场景——修红迭代期只跑真人模拟省一半场时，全绿收口再跑整场终验
     env:
       SCENARIO: ${{ inputs.scenario || 'full' }}
+      SEGMENT: ${{ inputs.segment || inputs.scenario || 'full' }}
     steps:
       - name: 场景选择
         shell: pwsh
-        run: 'Write-Host "测试场景: $env:SCENARIO"'
+        run: |
+          Write-Host "测试场景: $env:SCENARIO / 分段: $env:SEGMENT"
+          $isGate = ($env:SEGMENT -like 'gate*') -or ($env:SEGMENT -eq 'l8')
+          "IS_GATE_SEGMENT=$(if ($isGate) { 'true' } else { 'false' })" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "分段模式(只跑单关): $isGate"
 
       - name: 检出代码
         uses: actions/checkout@v4
@@ -57,18 +82,50 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: 分段取包（复用最近一次构建的安装包，取不到则现场重build）
+        if: env.IS_GATE_SEGMENT == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $run = gh run list --workflow windows-ci.yml --limit 30 --json databaseId,headBranch,status |
+            ConvertFrom-Json |
+            Where-Object { $_.status -eq 'completed' -and $_.headBranch -eq 'main' } |
+            Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $ok = $false
+          if ($run) {
+            gh run download $run.databaseId -n msi-package -D out
+            if ($LASTEXITCODE -eq 0) { $ok = $true }
+          } else {
+            Write-Host '无可用历史 run, 走现场构建'
+          }
+          $msis = Get-ChildItem out -Filter *.msi -ErrorAction SilentlyContinue
+          if ($ok -and $msis.Count -eq 1) {
+            Write-Host "分段复用 run $($run.databaseId) 的安装包: $($msis[0].Name) (SHA256 $((Get-FileHash $msis[0].FullName -Algorithm SHA256).Hash))"
+            "SKIP_BUILD=true" | Out-File -FilePath $env:GITHUB_ENV -Append
+          } else {
+            Write-Host '取包不可用, 走现场构建'
+            Remove-Item out -Recurse -Force -ErrorAction SilentlyContinue
+            "SKIP_BUILD=false" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
       - name: 还原依赖
+        if: env.SKIP_BUILD != 'true'
         run: dotnet restore src/TaoDown.App/TaoDown.App.csproj
 
       - name: 核心单元测试（含代码覆盖率采集）
+        if: env.SKIP_BUILD != 'true'
         run: dotnet test src/TaoDown.Core.Tests/TaoDown.Core.Tests.csproj -c Release --nologo -v q --collect:"XPlat Code Coverage" --results-directory coverage
 
       - name: 云端出包（Release x64 框架依赖——安装包不内置 .NET 运行时）
+        if: env.SKIP_BUILD != 'true'
         run: >
           dotnet publish src/TaoDown.App/TaoDown.App.csproj -c Release -r win-x64
           --self-contained false -p:Platform=x64
 
       - name: 定位发布目录
+        if: env.SKIP_BUILD != 'true'
         shell: pwsh
         run: |
           $pub = Get-ChildItem -Directory -Recurse -Path src/TaoDown.App/bin/x64/Release |
@@ -78,6 +135,7 @@ jobs:
           "PUBLISH_DIR=$($pub.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: 发布接管宿主并并入发布目录（关3.5 run 44988339377 实锤——App 发布不含 TaoDown.Host.exe, RegisterAll 找不到宿主被容错吞掉, NativeMessagingHosts 登记不落地, 六家浏览器 connectNative 拉不起宿主全部不接管）
+        if: env.SKIP_BUILD != 'true'
         shell: pwsh
         run: |
           dotnet publish src/TaoDown.Host/TaoDown.Host.csproj -c Release -r win-x64 --self-contained false -o out/host-publish
@@ -90,17 +148,28 @@ jobs:
           Write-Host "宿主 TaoDown.Host.exe 已并入发布目录: $env:PUBLISH_DIR"
 
       - name: 打包 MSI（离线 WiX 自动安装 + 构建后自检）
+        if: env.SKIP_BUILD != 'true'
         shell: pwsh
         run: ./tools/msi/package.ps1 -PublishDir "$env:PUBLISH_DIR" -OutDir out
 
       - name: out 清单自检（应只有 1 个 msi）
+        if: env.SKIP_BUILD != 'true'
         shell: pwsh
         run: |
           $msis = Get-ChildItem out -Filter *.msi
           if ($msis.Count -ne 1) { throw "out 里 msi 数量不对: $($msis.Count)" }
           Write-Host "MSI SHA256: $((Get-FileHash $msis[0].FullName -Algorithm SHA256).Hash)"
 
+      - name: 【对账】上传安装包供后续分段复用
+        if: env.SKIP_BUILD != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-package
+          path: out/*.msi
+          retention-days: 7
+
       - name: 【关1·像不像】 真实用户视角（静默安装→启动→稳定运行→截图）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate1'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path evidence | Out-Null
@@ -171,6 +240,7 @@ jobs:
           Write-Host "真实用户视角：静默安装、启动、稳定运行均通过"
 
       - name: 【关1.5·新标准】 运行时两路断言（有运行时零下载）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate15'
         shell: pwsh
         run: |
           # 全系安装器新标准断言一: 云台 SDK 自带 .NET 桌面运行时, .NET 必须零下载直接用;
@@ -184,28 +254,31 @@ jobs:
           Write-Host "运行时断言一通过：.NET 零下载直用，界面框架/VC++ 保障到位"
 
       - name: 【关2·功能】 真人模拟 24 用例云批（UIA 真界面驱动 + 真源 SHA 对账）
-        if: env.SCENARIO != 'bigfile'
+        if: env.SEGMENT != 'bigfile' && (env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate2')
         shell: pwsh
         run: |
           pwsh -File e2e/human_sim.ps1
 
       - name: 【关3·好用】 自动挂载全链验证（登记核验+全内核真挂载）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate3'
         shell: pwsh
         run: ./tools/verify_mount.ps1
 
       - name: 【关3.5·接管】 六家浏览器下载接管实测（真触发下载, 非只验挂载）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate35'
         shell: pwsh
         run: ./tools/verify_takeover.ps1
 
       - name: 【关4·复杂】 超大文件+满列表并发回归（32GB 断点续传 + 40 任务并发 + 崩溃恢复）
         # always() 保留 v4 修红口径：同场时真人模拟红灯不连带跳过大文件闸，两闸各自暴露问题；
         # 短场（human）整段跳过，收口整场时恢复同场双闸
-        if: always() && env.SCENARIO != 'human'
+        if: always() && env.SEGMENT != 'human' && (env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate4')
         shell: pwsh
         run: |
           pwsh -File e2e/bigfile_regression.ps1 -BigFileSizeGB 32 -ListCount 40
 
       - name: 【关5·暴力】 恶意攻击者视角（异常输入/路径穿越/崩溃监测）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate5'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms
@@ -261,6 +334,7 @@ jobs:
           Write-Host "恶意攻击者视角：异常输入与路径穿越未引发崩溃，通过"
 
       - name: 【关7·健壮】 异常注入组（断网恢复/满盘/monkey）+ 性能基线 + 录屏
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate7'
         shell: pwsh
         run: |
           choco install ffmpeg -y --no-progress 2>&1 | Out-Null
@@ -274,7 +348,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: 【关6·稳定】 长稳浸泡 30 分钟（自动班：定时/整场手动触发）
-        if: github.event_name != 'push' && env.SCENARIO == 'full'
+        if: (github.event_name != 'push' && env.SEGMENT == 'full') || env.SEGMENT == 'gate6'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms
@@ -328,6 +402,7 @@ jobs:
           Write-Host "长稳浸泡 30 分钟通过，三张留证截图非空白"
 
       - name: 【关6·稳定】 下载高峰界面响应回归（v2.55 看门狗闸）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate6'
         shell: pwsh
         run: |
           # 复现真机卡死场景：大文件下载进行中，界面必须保持响应（单拍刷新不超 1.5 秒）
@@ -372,6 +447,7 @@ jobs:
           Write-Host '下载高峰 150 秒界面响应达标（看门狗零命中）'
 
       - name: 【L8·升级回滚】 升级与回滚路径（覆盖安装→静默卸载→重装验证）
+        if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'l8'
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms
