@@ -183,8 +183,18 @@ jobs:
           # 分段模式装完从未启动过应用, 注册表为空 → Chrome/Chromium/Yandex 三家「CRX 路径未取得」。
           # 修法: gate35 段前置拉起应用一次, 轮询登记键在位即算就绪 (verify_takeover 开头自行杀应用, 不冲突)。
           if ($env:SEGMENT -eq 'gate35') {
-            $appExe = @(Get-ChildItem 'C:\Program Files\TaoDown','C:\Program Files (x86)\TaoDown' -Recurse -Filter 'TaoDown.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-            if (-not $appExe) { throw "gate35 前置找不到已安装的 TaoDown.exe" }
+            # run 48073501307 定谳: 云机 MSI 实装 D:\Program Files\TaoDown (Windows Installer 按剩余空间选盘),
+            # 写死 C 盘路径摸空 → 改用与关1 Find-AppExe 同套发现逻辑 (注册表 InstallLocation + 全盘根扫描)。
+            $appExe = $null
+            $regKey = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*","HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*TaoDown*" } | Select-Object -First 1
+            if ($regKey -and $regKey.InstallLocation -and (Test-Path (Join-Path $regKey.InstallLocation "TaoDown.exe"))) { $appExe = Join-Path $regKey.InstallLocation "TaoDown.exe" }
+            if (-not $appExe) {
+              foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free }).Root) {
+                $cand = Join-Path $d "Program Files\TaoDown\TaoDown.exe"
+                if (Test-Path $cand) { $appExe = $cand; break }
+              }
+            }
+            if (-not $appExe) { throw "gate35 前置找不到已安装的 TaoDown.exe（注册表+全盘根扫描均落空）" }
             Start-Process -FilePath $appExe
             $regKey = $null
             for ($i = 0; $i -lt 18; $i++) {
