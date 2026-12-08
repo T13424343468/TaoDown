@@ -97,6 +97,8 @@ jobs:
           if ($run) {
             gh run download $run.databaseId -n msi-package -D out
             if ($LASTEXITCODE -eq 0) { $ok = $true }
+            # run 48070756494 定谳: gh 下载失败残留 $LASTEXITCODE=1, pwsh 壳按最后退出码判步失败——取包不可用是预期分支不是错误, 复位退出码走现场构建
+            $global:LASTEXITCODE = 0
           } else {
             Write-Host '无可用历史 run, 走现场构建'
           }
