@@ -420,6 +420,34 @@ function Get-BrowserExe($spec) {
   return $null
 }
 
+# run 48071510225 定谳: 本脚本原样依赖关3 先跑过才有浏览器在位, 分段单跑 gate35 时
+# Chrome/Chromium/Brave/Vivaldi 全不在位直接判负。修法: 与 verify_mount.ps1 同套同源的
+# 现场安装兜底 (choco 3 轮重试 + winget 兜底, 以可执行文件真实在位为准, 不认退出码面值)。
+function Test-BrowserInstalled($spec) {
+  return $null -ne (Get-BrowserExe $spec)
+}
+
+function Install-Browser($spec) {
+  if (-not $spec.Choco -and -not $spec.Winget) { return $false }
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    if ($spec.Choco) {
+      Write-Host ("  {0} 现场安装（第 {1} 轮）：choco install {2}" -f $spec.Name, $attempt, $spec.Choco)
+      choco install $spec.Choco -y --no-progress --fail-on-unfound 2>&1 | ForEach-Object { Write-Host "  choco: $_" }
+      if ($LASTEXITCODE -in 0,1641,3010 -and (Test-BrowserInstalled $spec)) { Write-Host '  choco 安装完成（可执行文件在位）'; return $true }
+      Write-Host "  choco 退出码 $LASTEXITCODE 或可执行文件未在位"
+    }
+    if ($spec.Winget) {
+      Write-Host ("  winget 兜底（第 {0} 轮）: {1}" -f $attempt, $spec.Winget)
+      winget install --id $spec.Winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { Write-Host "  winget: $_" }
+      Write-Host ("  winget 退出码: {0}" -f $LASTEXITCODE)
+      if ($LASTEXITCODE -eq 0 -and (Test-BrowserInstalled $spec)) { Write-Host '  winget 安装完成（可执行文件在位）'; return $true }
+    }
+    if (Test-BrowserInstalled $spec) { return $true }
+    if ($attempt -lt 3) { Write-Host '  安装源可能瞬时抖动，20 秒后重试'; Start-Sleep -Seconds 20 }
+  }
+  return $false
+}
+
 $failed = New-Object System.Collections.Generic.List[string]
 $report = [ordered]@{}
 
@@ -528,7 +556,10 @@ foreach ($spec in $Browsers) {
   Assert-TakeoverBudget
   Write-Host ("=== 下载接管实测（{0}） ===" -f $spec.Name)
   $exe = Get-BrowserExe $spec
-  if (-not $exe) { $failed.Add("$($spec.Name)：浏览器不在位，未覆盖"); continue }
+  if (-not $exe) {
+    if (Install-Browser $spec) { $exe = Get-BrowserExe $spec }
+  }
+  if (-not $exe) { $failed.Add("$($spec.Name)：云端装不上，未覆盖"); Write-Host ("  {0} 安装失败，记入未覆盖（报红不静默）" -f $spec.Name); continue }
 
   # Chrome/Chromium 走真实用户路径 (run 45116390905 口径): Google 品牌 Chrome 137+ 无视
   # --load-extension (chrome_debug.log 原话 "--load-extension is not allowed in Google Chrome,

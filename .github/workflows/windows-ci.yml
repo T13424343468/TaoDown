@@ -170,6 +170,32 @@ jobs:
           path: out/*.msi
           retention-days: 7
 
+      - name: 【分段前置·静默安装】gate 段依赖已安装应用（run 48071526785 定谳：gate4/gate7 找不到已安装 TaoDown.exe，根因=分段模式跳过关1 安装步）
+        if: env.IS_GATE_SEGMENT == 'true' && env.SEGMENT != 'gate1'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem out -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "分段前置安装找不到 out 里的 msi（SKIP_BUILD=$env:SKIP_BUILD）" }
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          ./tools/msi/invoke-msi.ps1 -MsiArgs "/i `"$($msi.FullName)`" /qn /norestart /l*v evidence\install.log" -LogPath evidence\install.log
+          Write-Host "分段前置静默安装完成: $($msi.Name)"
+          # run 48071510225 定谳: gate35 依赖装机登记 CRX 注册表 (应用运行时写入, 每 30s 刷新),
+          # 分段模式装完从未启动过应用, 注册表为空 → Chrome/Chromium/Yandex 三家「CRX 路径未取得」。
+          # 修法: gate35 段前置拉起应用一次, 轮询登记键在位即算就绪 (verify_takeover 开头自行杀应用, 不冲突)。
+          if ($env:SEGMENT -eq 'gate35') {
+            $appExe = @(Get-ChildItem 'C:\Program Files\TaoDown','C:\Program Files (x86)\TaoDown' -Recurse -Filter 'TaoDown.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+            if (-not $appExe) { throw "gate35 前置找不到已安装的 TaoDown.exe" }
+            Start-Process -FilePath $appExe
+            $regKey = $null
+            for ($i = 0; $i -lt 18; $i++) {
+              Start-Sleep -Seconds 5
+              $regKey = @(Get-Item 'HKLM:\Software\Google\Chrome\Extensions\dchnmdakoleaofgpkhddhmohcoomlimp','HKCU:\Software\Google\Chrome\Extensions\dchnmdakoleaofgpkhddhmohcoomlimp' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('path') -and (Test-Path $_.GetValue('path')) })
+              if ($regKey.Count -gt 0) { break }
+            }
+            if ($regKey.Count -eq 0) { throw "gate35 前置等待 90s 后装机登记 CRX 键仍未在位（见 evidence\install.log 与 startup 日志）" }
+            Write-Host ("gate35 前置就绪: 装机登记 CRX 路径 = {0}" -f ($regKey | ForEach-Object { $_.GetValue('path') } | Select-Object -First 1))
+          }
+
       - name: 【关1·像不像】 真实用户视角（静默安装→启动→稳定运行→截图）
         if: env.IS_GATE_SEGMENT != 'true' || env.SEGMENT == 'gate1'
         shell: pwsh
