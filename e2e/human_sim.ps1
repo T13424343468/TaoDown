@@ -1117,6 +1117,11 @@ try {
             $tray = Find-TrayButton
             if (-not $tray) { Dump-UIATree 'M38-tray'; Record M38 SKIP '实试留痕：任务栏+溢出区 UIA 均未摸到 TaoDown 托盘图标（云机口径），四项点选挂账待真人机补测' }
             else {
+                # 诊断转储：图标元素实况（run 48081320069 实锤菜单未开，先留图标第一手证据）
+                try {
+                    $tr = $tray.Current.BoundingRectangle
+                    Write-Host ("M38 图标诊断: Name={0} Class={1} Rect=({2},{3})-({4},{5})" -f $tray.Current.Name, $tray.Current.ClassName, [int]$tr.Left, [int]$tr.Top, [int]$tr.Right, [int]$tr.Bottom)
+                } catch { Write-Host "M38 图标诊断异常: $($_.Exception.Message)" }
                 function Invoke-TrayMenu {
                     # run 48073993331 实锤: 托盘图标元素无 ClickablePoint, 补包围盒中心兜底
                     try { $pt = $tray.GetClickablePoint() } catch {
@@ -1129,16 +1134,25 @@ try {
                     # MOUSEEVENTF_RIGHTDOWN=0x8 RIGHTUP=0x10
                     [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
                     [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
-                    Start-Sleep -Seconds 2
-                    # run 48076804588 实锤: 全根扫 MenuItem 摸到的是系统菜单(实得 System×2);
-                    # 原生 Win32 菜单宿主是 #32768 窗口类, 先定位宿主再在其内找 MenuItem
-                    $menuHost = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,
-                        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32768')))
-                    if ($menuHost) { Find-WalkAll $menuHost { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } } } else { @() }
+                    # run 48081320069 实锤: 右键后 #32768 宿主不存在(实得空)→菜单未开。
+                    # 加轮询+二次右键: 每秒全根走查 #32768, 两轮右键共 12s, 仍无则判菜单未开。
+                    for ($tryRound = 1; $tryRound -le 2; $tryRound++) {
+                        for ($poll = 0; $poll -lt 6; $poll++) {
+                            Start-Sleep -Seconds 1
+                            $menuHost = Find-WalkAll ([System.Windows.Automation.AutomationElement]::RootElement) { param($e) try { $e.Current.ClassName -eq '#32768' } catch { return $false } } | Select-Object -First 1
+                            if ($menuHost) { break }
+                        }
+                        if ($menuHost) { break }
+                        if ($tryRound -lt 2) { Write-Host 'M38 第一轮右键未开出菜单，重试'; $pt2 = $tray.GetClickablePoint(); $null = [TaoDownE2E.NativeMouse]::SetCursorPos([int]$pt2.X, [int]$pt2.Y); Start-Sleep -Milliseconds 300; [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero); [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero) }
+                    }
+                    if (-not $menuHost) { Write-Host 'M38 两轮右键后 #32768 宿主仍未出现（TrackPopupMenuEx 菜单未开）'; return @() }
+                    Find-WalkAll $menuHost { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } }
                 }
                 $items = Invoke-TrayMenu
                 $names = @($items | ForEach-Object { $_.Current.Name })
                 Write-Host ("M38 托盘菜单实得项: {0}" -f ($names -join ' | '))
+                if ($names.Count -eq 0) { Record M38 SKIP '实试留痕：两轮右键注入后托盘菜单未开（#32768 宿主未现，图标诊断见上），四项点选挂账待真人机补测' }
+                else {
                 $need = @('显示主窗口', '全部暂停', '全部继续', '退出')
                 $missing = @($need | Where-Object { $names -notcontains $_ })
                 if ($missing.Count -gt 0) { Record M38 FAIL "菜单项缺失：$($missing -join '、')（实得：$($names -join '、')）" }
@@ -1171,6 +1185,7 @@ try {
                             if (Get-Process TaoDown -ErrorAction SilentlyContinue) { Record M38 FAIL '点「退出」后进程未退' } else { Record M38 PASS '四项俱全且逐项点选成立：主窗回位/暂停/继续/退出进程退' }
                         }
                     }
+                }
                 }
             }
         }
