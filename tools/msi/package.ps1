@@ -529,37 +529,40 @@ $wxs = @"
 
 
 
-      <Dialog Id="MainDlg" Width="440" Height="290" Title="[ProductName] 安装程序">
+      <!-- 主页：许可 + 目录 + 选项（全自绘单页，无系统向导观感）。
+           气质对齐 TaoDown 水墨主题（InkTheme 同源）：宣纸白底 #FCFBF7、浓墨字 #1C242C、
+           黛青强调 #52708A——安装器即主程序第一眼，浅底为主不套深色。 -->
+      <Dialog Id="MainDlg" Width="440" Height="300" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
+        <!-- 顶部品牌区：黛青强调色带（主程序 Accent 同源）+ 浓墨标题 + 副标题 -->
+        <Control Id="BrandBand" Type="Line" X="0" Y="0" Width="440" Height="44" />
+        <Control Id="Title" Type="Text" X="20" Y="14" Width="300" Height="24" Text="{\TitleFont}安装 TaoDown" />
+        <Control Id="BrandSub" Type="Text" X="20" Y="36" Width="300" Height="14" Text="免费 · 无广告 · 无捆绑" />
+        <Control Id="SepTop" Type="Line" X="0" Y="52" Width="440" Height="1" />
 
 
 
 
 
-        <Control Id="Title" Type="Text" X="20" Y="12" Width="400" Height="22" Text="{\TitleFont}安装 TaoDown" />
+        <Control Id="LicenseText" Type="Text" X="20" Y="62" Width="400" Height="80" Text="TaoDown 1.0，免费使用、无广告、无捆绑。本软件按“现状”提供：请仅将它用于合法合规的文件下载用途，下载速度遵循各来源的公开策略，作者不对使用本软件产生的任何损失承担责任。" />
 
 
 
 
 
-        <Control Id="LicenseText" Type="Text" X="20" Y="42" Width="400" Height="92" Text="TaoDown 1.0，免费使用、无广告、无捆绑。本软件按“现状”提供：请仅将它用于合法合规的文件下载用途，下载速度遵循各来源的公开策略，作者不对使用本软件产生的任何损失承担责任。" />
+        <Control Id="AcceptCheck" Type="CheckBox" X="20" Y="146" Width="400" Height="16" Property="LICENSE_ACCEPTED" CheckBoxValue="1" Text="我已阅读并同意以上说明" />
 
 
 
 
 
-        <Control Id="AcceptCheck" Type="CheckBox" X="20" Y="140" Width="400" Height="16" Property="LICENSE_ACCEPTED" CheckBoxValue="1" Text="我已阅读并同意以上说明" />
+        <Control Id="SepLine" Type="Line" X="20" Y="168" Width="400" Height="1" />
 
 
 
 
 
-        <Control Id="SepLine" Type="Line" X="20" Y="164" Width="400" Height="1" />
-
-
-
-
-
-        <Control Id="DirLabel" Type="Text" X="20" Y="174" Width="400" Height="14" Text="安装目录（可直接输入，不存在的文件夹会自动创建）：" />
+        <Control Id="DirLabel" Type="Text" X="20" Y="176" Width="400" Height="14" Text="安装目录（可直接输入，不存在的文件夹会自动创建）：" />
 
 
 
@@ -571,7 +574,7 @@ $wxs = @"
 
 
 
-        <Control Id="DeskCheck" Type="CheckBox" X="20" Y="218" Width="320" Height="16" Property="DESKTOP_SHORTCUT" CheckBoxValue="1" Text="创建桌面快捷方式">
+        <Control Id="DeskCheck" Type="CheckBox" X="20" Y="216" Width="320" Height="16" Property="DESKTOP_SHORTCUT" CheckBoxValue="1" Text="创建桌面快捷方式">
 
 
 
@@ -595,7 +598,7 @@ $wxs = @"
 
 
 
-        <Control Id="BrowserCheck" Type="CheckBox" X="20" Y="240" Width="310" Height="16" Property="BROWSER_MOUNT" CheckBoxValue="1" Text="浏览器自动挂载下载插件（重启浏览器生效）">
+        <Control Id="BrowserCheck" Type="CheckBox" X="20" Y="234" Width="310" Height="16" Property="BROWSER_MOUNT" CheckBoxValue="1" Text="浏览器自动挂载下载插件（重启浏览器生效）">
 
 
 
@@ -673,7 +676,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="VerifyReadyDlg" Width="440" Height="130" Title="[ProductName] 安装程序">
+      <Dialog Id="VerifyReadyDlg" Width="440" Height="130" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
@@ -733,7 +737,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="ProgressDlg" Width="440" Height="110" Title="[ProductName] 安装程序" Modeless="yes">
+      <Dialog Id="ProgressDlg" Width="440" Height="110" Title="[ProductName] 安装程序" Modeless="yes"
+              NoMinimize="yes">
 
 
 
@@ -781,7 +786,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="AcceptWarnDlg" Width="280" Height="90" Title="[ProductName] 安装程序">
+      <Dialog Id="AcceptWarnDlg" Width="280" Height="90" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
@@ -817,7 +823,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="CancelDlg" Width="280" Height="90" Title="[ProductName] 安装程序">
+      <Dialog Id="CancelDlg" Width="280" Height="90" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
@@ -877,7 +884,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="ExitDialog" Width="440" Height="130" Title="[ProductName] 安装程序">
+      <Dialog Id="ExitDialog" Width="440" Height="130" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
@@ -913,7 +921,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="UserExitDlg" Width="440" Height="130" Title="[ProductName] 安装程序">
+      <Dialog Id="UserExitDlg" Width="440" Height="130" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
@@ -949,7 +958,8 @@ $wxs = @"
 
 
 
-      <Dialog Id="FatalErrorDlg" Width="440" Height="130" Title="[ProductName] 安装程序">
+      <Dialog Id="FatalErrorDlg" Width="440" Height="130" Title="[ProductName] 安装程序"
+              NoMinimize="yes">
 
 
 
