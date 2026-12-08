@@ -1118,7 +1118,12 @@ try {
             if (-not $tray) { Dump-UIATree 'M38-tray'; Record M38 SKIP '实试留痕：任务栏+溢出区 UIA 均未摸到 TaoDown 托盘图标（云机口径），四项点选挂账待真人机补测' }
             else {
                 function Invoke-TrayMenu {
-                    $pt = $tray.GetClickablePoint()
+                    # run 48073993331 实锤: 托盘图标元素无 ClickablePoint, 补包围盒中心兜底
+                    try { $pt = $tray.GetClickablePoint() } catch {
+                        $r = $tray.Current.BoundingRectangle
+                        if ($r.IsEmpty) { throw '托盘图标无可点击点且包围盒为空（UIA 口径）' }
+                        $pt = @{ X = [int](($r.Left + $r.Right) / 2); Y = [int](($r.Top + $r.Bottom) / 2) }
+                    }
                     $null = [TaoDownE2E.NativeMouse]::SetCursorPos([int]$pt.X, [int]$pt.Y)
                     Start-Sleep -Milliseconds 300
                     # MOUSEEVENTF_RIGHTDOWN=0x8 RIGHTUP=0x10
