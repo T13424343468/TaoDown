@@ -1012,6 +1012,63 @@ try {
     } catch { Record M36 SKIP "主题用例异常：$($_.Exception.Message)" }
     SnapCase 'M36' 'after'
 
+    # ===== M37 开机自启注册表实测断言（缺口 C-1：单测 PlannedAutoStart_UsesRunKeyAndQuotedPath 只断言计划数据，云测补真实 Run 键账）=====
+    Clear-StaleAsk
+    SnapCase 'M37' 'before'
+    try {
+        if (-not (Invoke-NavPage '设置')) { Record M37 SKIP '设置页不可达（UIA）' }
+        else {
+            $sw = $null
+            $deadline = (Get-Date).AddSeconds(10)
+            while ((Get-Date) -lt $deadline) {
+                $w = Get-MainWindow
+                if ($w) { $sw = Find-ById $w 'StartWithWindowsSwitch' }
+                if ($sw) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (-not $sw) { Dump-UIATree 'M37-noswitch'; Record M37 SKIP 'StartWithWindowsSwitch 不可达（UIA）' }
+            else {
+                $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+                $exe = $script:appExe
+                $orig = ($sw.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+                # 开：保存后 Run 键 TaoDown 值必须落地且为带引号安装路径（LaunchProtocol.PlannedAutoStart 口径）
+                if (-not $orig) { ($sw.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle(); Start-Sleep -Seconds 1 }
+                if (-not (Invoke-Button '保存设置' 15)) { Record M37 SKIP '保存按钮不可达'; $null = Invoke-NavPage '下载' }
+                else {
+                    Start-Sleep -Seconds 3
+                    $v = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).TaoDown
+                    $expect = '"' + $exe + '"'
+                    if (-not $v) { Dump-UIATree 'M37-norun'; Record M37 FAIL '开关开后保存，Run 键 TaoDown 值未落地' }
+                    elseif ($v.Replace('/', '\').ToUpper() -ne $expect.ToUpper()) { Record M37 FAIL "Run 键值不匹配：$v（期望带引号安装路径 $expect）" }
+                    else {
+                        # 关：保存后 Run 键值必须删除
+                        $w2 = Get-MainWindow
+                        $sw2 = if ($w2) { Find-ById $w2 'StartWithWindowsSwitch' } else { $null }
+                        if (-not $sw2) { Record M37 SKIP '二次定位开关失败（UIA）' }
+                        else {
+                            ($sw2.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle(); Start-Sleep -Seconds 1
+                            if (-not (Invoke-Button '保存设置' 15)) { Record M37 SKIP '二次保存按钮不可达' }
+                            else {
+                                Start-Sleep -Seconds 3
+                                $v2 = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).TaoDown
+                                if ($v2) { Record M37 FAIL "开关关后保存，Run 键值仍在：$v2" } else { Record M37 PASS '开→Run键落地带引号安装路径；关→Run键值删除（真实注册表账）' }
+                            }
+                        }
+                    }
+                    # 还原原态（不污染后续班次）
+                    $w3 = Get-MainWindow
+                    $sw3 = if ($w3) { Find-ById $w3 'StartWithWindowsSwitch' } else { $null }
+                    if ($sw3) {
+                        $st3 = $sw3.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+                        $nowOn = $st3.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+                        if ($nowOn -ne $orig) { $st3.Toggle(); Start-Sleep -Seconds 1; $null = Invoke-Button '保存设置' 10 }
+                    }
+                }
+            }
+        }
+    } catch { Record M37 FAIL "异常：$($_.Exception.Message)" }
+    SnapCase 'M37' 'after'
+
     # ===== M24 关窗最小化托盘 =====
     # v3 修红：主窗标题带版本号（TaoDown x.y.z），按精确名找不到会假绿——改用 Get-MainWindow
     $win = Get-MainWindow
@@ -1020,6 +1077,95 @@ try {
         Start-Sleep -Seconds 6
     }
     if (Get-Process TaoDown -ErrorAction SilentlyContinue) { Record M24 PASS '关窗后进程存活（托盘）' } else { Record M24 FAIL '关窗即退' }
+
+    # ===== M38 托盘菜单四项逐项点选（缺口 C-2：TrayIcon.cs 原生 Win32 菜单，九.2 先实试再定谳）=====
+    SnapCase 'M38' 'before'
+    try {
+        if (-not (Get-Process TaoDown -ErrorAction SilentlyContinue)) { Record M38 SKIP '应用已不在跑（M24 失败连带），托盘无从谈起' }
+        else {
+            # 右键注入通道：UIA 不提供右键，走 user32 mouse_event（托盘图标 ClickablePoint 处）
+            if (-not ('TaoDownE2E.NativeMouse' -as [type])) {
+                Add-Type -Namespace TaoDownE2E -Name NativeMouse -MemberDefinition '
+                    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+                    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);'
+            }
+            # 找托盘图标：先任务栏本体，再溢出区（点「显示隐藏的图标」角标后重扫）
+            function Find-TrayButton {
+                $taskbar = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Children,
+                    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')))
+                if ($taskbar) {
+                    $hit = Find-WalkAll $taskbar { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $e.Current.Name -like '*TaoDown*' } catch { return $false } } | Select-Object -First 1
+                    if ($hit) { return $hit }
+                }
+                $chevron = $null
+                if ($taskbar) {
+                    $chevron = Find-WalkAll $taskbar { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and ($e.Current.Name -like '*隐藏*图标*' -or $e.Current.Name -like '*Hidden*Icon*') } catch { return $false } } | Select-Object -First 1
+                }
+                if ($chevron) {
+                    try { ($chevron.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke() } catch { }
+                    Start-Sleep -Seconds 2
+                    $overflow = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+                        [System.Windows.Automation.TreeScope]::Children,
+                        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'NotifyIconOverflowWindow')))
+                    if ($overflow) {
+                        return (Find-WalkAll $overflow { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $e.Current.Name -like '*TaoDown*' } catch { return $false } } | Select-Object -First 1)
+                    }
+                }
+                return $null
+            }
+            $tray = Find-TrayButton
+            if (-not $tray) { Dump-UIATree 'M38-tray'; Record M38 SKIP '实试留痕：任务栏+溢出区 UIA 均未摸到 TaoDown 托盘图标（云机口径），四项点选挂账待真人机补测' }
+            else {
+                function Invoke-TrayMenu {
+                    $pt = $tray.GetClickablePoint()
+                    $null = [TaoDownE2E.NativeMouse]::SetCursorPos([int]$pt.X, [int]$pt.Y)
+                    Start-Sleep -Milliseconds 300
+                    # MOUSEEVENTF_RIGHTDOWN=0x8 RIGHTUP=0x10
+                    [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+                    [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+                    Start-Sleep -Seconds 2
+                    # 原生 Win32 菜单开在根附近：全根扫 MenuItem
+                    Find-WalkAll ([System.Windows.Automation.AutomationElement]::RootElement) { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } }
+                }
+                $items = Invoke-TrayMenu
+                $names = @($items | ForEach-Object { $_.Current.Name })
+                Write-Host ("M38 托盘菜单实得项: {0}" -f ($names -join ' | '))
+                $need = @('显示主窗口', '全部暂停', '全部继续', '退出')
+                $missing = @($need | Where-Object { $names -notcontains $_ })
+                if ($missing.Count -gt 0) { Record M38 FAIL "菜单项缺失：$($missing -join '、')（实得：$($names -join '、')）" }
+                else {
+                    # 逐项点选：显示主窗口→主窗回位；全部暂停/继续→菜单可点不炸；退出→进程退
+                    $pick = { param($n) Find-WalkAll ([System.Windows.Automation.AutomationElement]::RootElement) { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -and $e.Current.Name -eq $n } catch { return $false } } | Select-Object -First 1 }
+                    $m1 = & $pick '显示主窗口'
+                    if ($m1) { try { ($m1.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke() } catch { $m1.SetFocus() } }
+                    Start-Sleep -Seconds 3
+                    $winBack = Get-MainWindow
+                    if (-not $winBack) { Record M38 FAIL '点「显示主窗口」后主窗未回位' }
+                    else {
+                        # 再开菜单点暂停/继续
+                        ($winBack.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close(); Start-Sleep -Seconds 5
+                        $items2 = Invoke-TrayMenu
+                        $m2 = @($items2 | Where-Object { $_.Current.Name -eq '全部暂停' })[0]
+                        $m3 = @($items2 | Where-Object { $_.Current.Name -eq '全部继续' })[0]
+                        $ok23 = $true
+                        foreach ($m in @($m2, $m3)) {
+                            if ($m) { try { ($m.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep -Seconds 2 } catch { $ok23 = $false } } else { $ok23 = $false }
+                        }
+                        if (-not $ok23) { Record M38 FAIL '全部暂停/继续点选失败（Invoke 通道）' }
+                        else {
+                            $items3 = Invoke-TrayMenu
+                            $m4 = @($items3 | Where-Object { $_.Current.Name -eq '退出' })[0]
+                            if ($m4) { try { ($m4.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke() } catch { } }
+                            Start-Sleep -Seconds 5
+                            if (Get-Process TaoDown -ErrorAction SilentlyContinue) { Record M38 FAIL '点「退出」后进程未退' } else { Record M38 PASS '四项俱全且逐项点选成立：主窗回位/暂停/继续/退出进程退' }
+                        }
+                    }
+                }
+            }
+        }
+    } catch { Record M38 FAIL "异常：$($_.Exception.Message)" }
+    SnapCase 'M38' 'after'
 }
 catch {
     # v3 修红：try 块中断的原因以前被 finally 的汇总 throw 覆盖，先如实记账；v4 补抛点行号
