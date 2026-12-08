@@ -1143,7 +1143,7 @@ try {
                             if ($menuHost) { break }
                         }
                         if ($menuHost) { break }
-                        if ($tryRound -lt 2) { Write-Host 'M38 第一轮右键未开出菜单，重试'; $pt2 = $tray.GetClickablePoint(); $null = [TaoDownE2E.NativeMouse]::SetCursorPos([int]$pt2.X, [int]$pt2.Y); Start-Sleep -Milliseconds 300; [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero); [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero) }
+                        if ($tryRound -lt 2) { Write-Host 'M38 第一轮右键未开出菜单，重试'; try { $pt2 = $tray.GetClickablePoint() } catch { $r2 = $tray.Current.BoundingRectangle; if ($r2.IsEmpty) { throw '托盘图标无可点击点且包围盒为空（UIA 口径）' }; $pt2 = @{ X = [int](($r2.Left + $r2.Right) / 2); Y = [int](($r2.Top + $r2.Bottom) / 2) } }; $null = [TaoDownE2E.NativeMouse]::SetCursorPos([int]$pt2.X, [int]$pt2.Y); Start-Sleep -Milliseconds 300; [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero); [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero) }
                     }
                     if (-not $menuHost) { Write-Host 'M38 两轮右键后 #32768 宿主仍未出现（TrackPopupMenuEx 菜单未开）'; return @() }
                     Find-WalkAll $menuHost { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } }
