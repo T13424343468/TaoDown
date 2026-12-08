@@ -1130,8 +1130,11 @@ try {
                     [TaoDownE2E.NativeMouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
                     [TaoDownE2E.NativeMouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
                     Start-Sleep -Seconds 2
-                    # 原生 Win32 菜单开在根附近：全根扫 MenuItem
-                    Find-WalkAll ([System.Windows.Automation.AutomationElement]::RootElement) { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } }
+                    # run 48076804588 实锤: 全根扫 MenuItem 摸到的是系统菜单(实得 System×2);
+                    # 原生 Win32 菜单宿主是 #32768 窗口类, 先定位宿主再在其内找 MenuItem
+                    $menuHost = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,
+                        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32768')))
+                    if ($menuHost) { Find-WalkAll $menuHost { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem } catch { return $false } } } else { @() }
                 }
                 $items = Invoke-TrayMenu
                 $names = @($items | ForEach-Object { $_.Current.Name })
@@ -1142,7 +1145,9 @@ try {
                 else {
                     # 逐项点选：显示主窗口→主窗回位；全部暂停/继续→菜单可点不炸；退出→进程退
                     $pick = { param($n) Find-WalkAll ([System.Windows.Automation.AutomationElement]::RootElement) { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -and $e.Current.Name -eq $n } catch { return $false } } | Select-Object -First 1 }
-                    $m1 = & $pick '显示主窗口'
+                    # pick 同口径: 优先 #32768 宿主内找, 摸不到再全根兜底
+                    $pickInHost = { param($n) $mh = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32768'))); if ($mh) { Find-WalkAll $mh { param($e) try { $e.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem -and $e.Current.Name -eq $n } catch { return $false } } | Select-Object -First 1 } else { $null } }
+                    $m1 = & $pickInHost '显示主窗口'
                     if ($m1) { try { ($m1.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke() } catch { $m1.SetFocus() } }
                     Start-Sleep -Seconds 3
                     $winBack = Get-MainWindow
